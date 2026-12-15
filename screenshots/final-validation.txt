@@ -1,0 +1,37 @@
+Linux Device Driver Development
+Virtual Industrial Sensor Controller
+
+Date: 2026-08-19T07:58:40+00:00
+
+===== PROJECT =====
+Root: /mnt/d/EMBDDED SYSTEMS & IOT/embeded systems projects/Linux Device Driver Development — Virtual Industrial Sensor Controller
+
+===== USERSpace BUILD =====
+/mnt/d/EMBDDED SYSTEMS & IOT/embeded systems projects/Linux Device Driver Development — Virtual Industrial Sensor Controller/userspace/driverctl/driverctl: cannot open `/mnt/d/EMBDDED SYSTEMS & IOT/embeded systems projects/Linux Device Driver Development — Virtual Industrial Sensor Controller/userspace/driverctl/driverctl' (No such file or directory)
+
+===== DRIVER ARTIFACT =====
+filename:       /mnt/d/EMBDDED SYSTEMS & IOT/embeded systems projects/Linux Device Driver Development — Virtual Industrial Sensor Controller/build/driver/vsensor.ko
+version:        1.0.0
+description:    Virtual industrial sensor controller platform/character driver
+author:         Embedded System Software Portfolio
+license:        GPL
+srcversion:     6A5E70598EF2A8C77A327D1
+alias:          of:N*T*Cportfolio,virtual-industrial-sensorC*
+alias:          of:N*T*Cportfolio,virtual-industrial-sensor
+depends:
+name:           vsensor
+retpoline:      Y
+vermagic:       6.12.0 SMP preempt mod_unload
+
+===== KERNEL =====
+6.12.0
+
+===== ROOTFS =====
+-rwxrwxrwx 1 venkata_prasanth venkata_prasanth 1.1M Aug 19 07:29 /mnt/d/EMBDDED SYSTEMS & IOT/embeded systems projects/Linux Device Driver Development — Virtual Industrial Sensor Controller/build/rootfs.cpio.gz
+ROOTFS: OK
+
+===== KERNEL IMAGE =====
+-rwxrwxrwx 1 venkata_prasanth venkata_prasanth 13M Aug 18 17:14 /mnt/d/EMBDDED SYSTEMS & IOT/embeded systems projects/Linux Device Driver Development — Virtual Industrial Sensor Controller/build/kernel/bzImage
+
+===== DEVICE TREE =====
+-rwxrwxrwx 1 venkata_prasanth venkata_prasanth 215 Aug 18 16:00 /mnt/d/EMBDDED SYSTEMS & IOT/embeded systems projects/Linux Device Driver Development — Virtual Industrial Sensor Controller/build/dtb/virtual-sensor.dtb

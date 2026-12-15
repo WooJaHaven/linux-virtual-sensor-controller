@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/portfolio/prasanth,virtual-sensor.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Virtual Industrial Sensor Controller
+
+maintainers:
+  - Embedded System Software Portfolio
+
+description:
+  Virtual industrial sensor controller used for reproducible Linux
+  character-driver and platform-driver testing.
+
+properties:
+  compatible:
+    const: portfolio,virtual-industrial-sensor
+
+  sample-period-ms:
+    description: Telemetry generation interval in milliseconds.
+    minimum: 20
+    maximum: 10000
+    default: 250
+
+required:
+  - compatible
+
+additionalProperties: false

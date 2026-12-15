@@ -1,0 +1,29 @@
+build/
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+*.symvers
+*.order
+Module.symvers
+modules.order
+.cache/
+__pycache__/
+.vscode/
+.idea/
+
+# Generated userspace binaries
+userspace/driverctl/driverctl
+build/tests/
+
+# Generated kernel-module build metadata
+driver/.*.cmd
+driver/core/.*.cmd
+driver/*.o
+driver/*.ko
+driver/*.mod
+driver/*.mod.c
+driver/*.mod.o
+driver/Module.symvers
+driver/modules.order

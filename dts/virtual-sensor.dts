@@ -1,0 +1,8 @@
+/dts-v1/;
+/ {
+	virtual_sensor: virtual-sensor {
+		compatible = "portfolio,virtual-industrial-sensor";
+		sample-period-ms = <250>;
+		status = "okay";
+	};
+};

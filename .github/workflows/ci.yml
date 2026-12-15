@@ -1,0 +1,69 @@
+name: Linux Driver CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  userspace:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build userspace controller
+        run: make -C userspace/driverctl clean all
+
+      - name: Build userspace tests
+        run: |
+          mkdir -p build/tests
+          cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
+            -I./driver/include \
+            userspace/tests/test_basic.c \
+            -o build/tests/test_basic
+          cc -std=c11 -Wall -Wextra -Wpedantic -O2 -pthread \
+            -I./driver/include \
+            userspace/tests/test_concurrency.c \
+            -o build/tests/test_concurrency
+          cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
+            -I./driver/include \
+            userspace/tests/test_errors.c \
+            -o build/tests/test_errors
+          cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
+            -I./driver/include \
+            userspace/tests/test_ioctl.c \
+            -o build/tests/test_ioctl
+          cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
+            -I./driver/include \
+            userspace/tests/test_poll.c \
+            -o build/tests/test_poll
+
+      - name: Run userspace tests
+        shell: bash
+        run: |
+          set +e
+          failed=0
+
+          for test in \
+            ./build/tests/test_basic \
+            ./build/tests/test_concurrency \
+            ./build/tests/test_errors \
+            ./build/tests/test_ioctl \
+            ./build/tests/test_poll
+          do
+            echo "===== $test ====="
+            "$test"
+            rc=$?
+
+            if [ "$rc" -eq 0 ]; then
+              echo "PASS: $test"
+            elif [ "$rc" -eq 77 ]; then
+              echo "SKIP: $test requires /dev/visc0 or another runtime device"
+            else
+              echo "FAIL: $test (exit $rc)"
+              failed=1
+            fi
+          done
+
+          exit "$failed"

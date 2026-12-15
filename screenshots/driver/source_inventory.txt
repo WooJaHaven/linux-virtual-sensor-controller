@@ -1,0 +1,27 @@
+DRIVER SOURCE INVENTORY
+=======================
+driver/core/vsensor_buffer.c
+driver/core/vsensor_buffer.h
+driver/core/vsensor_core.c
+driver/core/vsensor_debugfs.c
+driver/core/vsensor_ioctl.c
+driver/core/vsensor_sysfs.c
+driver/core/vsensor_telemetry.c
+driver/include/virtual_sensor.h
+driver/include/virtual_sensor_uapi.h
+driver/irq/vsensor_irq.c
+driver/irq/vsensor_irq.h
+driver/platform/vsensor_platform.c
+driver/platform/vsensor_platform.h
+
+USERSpace SOURCE INVENTORY
+==========================
+userspace/driverctl/commands.c
+userspace/driverctl/commands.h
+userspace/driverctl/main.c
+userspace/tests/test_basic.c
+userspace/tests/test_concurrency.c
+userspace/tests/test_errors.c
+userspace/tests/test_ioctl.c
+userspace/tests/test_poll.c
+userspace/tests/test_sysfs.sh
