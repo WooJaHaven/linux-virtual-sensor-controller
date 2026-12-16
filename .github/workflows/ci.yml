@@ -18,7 +18,75 @@ jobs:
       - name: Build userspace tests
         run: |
           mkdir -p build/tests
-          cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
+name: Linux Driver CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  userspace:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential
+
+      - name: Build userspace tools and tests
+        run: bash scripts/build_userspace.sh
+
+      - name: Run userspace tests
+        run: bash tests/scripts/run_userspace_tests.sh
+
+      - name: Check shell syntax
+        run: |
+          bash -n scripts/*.sh
+          bash -n tests/scripts/*.sh
+
+  kernel-module:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            libncurses-dev gawk wget xz-utils
+
+      - name: Download Linux 6.12
+        run: |
+          wget -q https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz
+          tar -xf linux-6.12.tar.xz
+
+      - name: Prepare Linux 6.12 build tree
+        run: |
+          cd linux-6.12
+          make defconfig
+          ./scripts/config \
+            --enable MODULES \
+            --enable DEBUG_FS \
+            --enable PROC_FS \
+            --enable SYSFS \
+            --enable DEVTMPFS
+          make olddefconfig
+          make -j"$(nproc)" modules_prepare
+
+      - name: Build vsensor module
+        run: |
+          make -C linux-6.12 \
+            M="$GITHUB_WORKSPACE/driver" \
+            KBUILD_MODPOST_WARN=1 \
+            modules          cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
             -I./driver/include \
             userspace/tests/test_basic.c \
             -o build/tests/test_basic
