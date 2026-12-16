@@ -56,8 +56,12 @@ int vsensor_debugfs_init(struct vsensor_device *vdev)
 		return -EINVAL;
 
 	vdev->debugfs_dir = debugfs_create_dir("virtual_sensor", NULL);
-	if (IS_ERR_OR_NULL(vdev->debugfs_dir))
-		return -ENOMEM;
+	if (IS_ERR_OR_NULL(vdev->debugfs_dir)) {
+		dev_warn(vdev->dev,
+			 "debugfs unavailable; continuing without diagnostics\n");
+		vdev->debugfs_dir = NULL;
+		return 0;
+	}
 
 	debugfs_create_file("status", 0444, vdev->debugfs_dir,
 			    vdev, &vsensor_debug_fops);
@@ -66,7 +70,7 @@ int vsensor_debugfs_init(struct vsensor_device *vdev)
 
 void vsensor_debugfs_cleanup(struct vsensor_device *vdev)
 {
-	if (!vdev)
+	if (!vdev || !vdev->debugfs_dir)
 		return;
 
 	debugfs_remove_recursive(vdev->debugfs_dir);
