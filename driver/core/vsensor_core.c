@@ -198,8 +198,9 @@ static int vsensor_proc_show(struct seq_file *m, void *unused)
 	u32 period;
 
 	(void)unused;
-	if (!vdev)
+	if (!vdev || READ_ONCE(vdev->disconnecting))
 		return -ENODEV;
+
 
 	mutex_lock(&vdev->state_lock);
 	stats = vdev->stats;
@@ -223,17 +224,40 @@ static int vsensor_proc_show(struct seq_file *m, void *unused)
 	seq_printf(m, "fault_events=%llu\n", stats.fault_events);
 	return 0;
 }
-
 static int vsensor_proc_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, vsensor_proc_show, pde_data(inode));
+	struct vsensor_device *vdev = pde_data(inode);
+	int ret;
+
+	if (!vdev || READ_ONCE(vdev->disconnecting) ||
+	    !vsensor_device_try_get(vdev))
+		return -ENODEV;
+
+	ret = single_open(file, vsensor_proc_show, vdev);
+	if (ret)
+		vsensor_device_put(vdev);
+
+	return ret;
 }
+
+static int vsensor_proc_release(struct inode *inode, struct file *file)
+{
+	struct seq_file *m = file->private_data;
+	struct vsensor_device *vdev = m ? m->private : NULL;
+	int ret;
+
+	ret = single_release(inode, file);
+	vsensor_device_put(vdev);
+	return ret;
+}
+
 
 static const struct proc_ops vsensor_proc_ops = {
 	.proc_open = vsensor_proc_open,
 	.proc_read = seq_read,
 	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
+	.proc_release = vsensor_proc_release,
+
 };
 
 static int vsensor_chrdev_register(struct vsensor_device *vdev)
