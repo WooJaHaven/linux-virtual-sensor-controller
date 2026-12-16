@@ -9,6 +9,8 @@
 #include <linux/types.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
+#include <linux/compiler.h>
+#include <linux/kref.h>
 
 #include "virtual_sensor_uapi.h"
 
@@ -38,6 +40,9 @@ struct vsensor_device {
 	struct vsensor_buffer buffer;
 	wait_queue_head_t read_queue;
 
+	struct kref refcount;
+	bool disconnecting;
+
 	struct delayed_work telemetry_work;
 	bool enabled;
 	u32 period_ms;
@@ -48,6 +53,10 @@ struct vsensor_device {
 	struct dentry *debugfs_dir;
 	struct proc_dir_entry *proc_entry;
 };
+
+bool vsensor_device_try_get(struct vsensor_device *vdev);
+void vsensor_device_put(struct vsensor_device *vdev);
+
 
 int vsensor_buffer_push(struct vsensor_device *vdev,
 			const struct virtual_sensor_sample *sample);

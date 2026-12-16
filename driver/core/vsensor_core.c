@@ -18,6 +18,25 @@
 static struct class *vsensor_class;
 static struct platform_device *vsensor_fallback_pdev;
 
+static void vsensor_device_release(struct kref *ref)
+{
+	struct vsensor_device *vdev =
+		container_of(ref, struct vsensor_device, refcount);
+
+	kfree(vdev);
+}
+
+bool vsensor_device_try_get(struct vsensor_device *vdev)
+{
+	return vdev && kref_get_unless_zero(&vdev->refcount);
+}
+
+void vsensor_device_put(struct vsensor_device *vdev)
+{
+	if (vdev)
+		kref_put(&vdev->refcount, vsensor_device_release);
+}
+
 static ssize_t vsensor_read(struct file *file, char __user *buf,
 			    size_t count, loff_t *ppos)
 {
@@ -27,22 +46,30 @@ static ssize_t vsensor_read(struct file *file, char __user *buf,
 
 	if (!vdev)
 		return -ENODEV;
+
+	if (READ_ONCE(vdev->disconnecting))
+		return -ENODEV;
+
 	if (count < sizeof(sample))
 		return -EINVAL;
 
 	if (file->f_flags & O_NONBLOCK) {
-	ret = vsensor_buffer_pop(vdev, &sample);
+		ret = vsensor_buffer_pop(vdev, &sample);
 	} else {
 		for (;;) {
+			if (READ_ONCE(vdev->disconnecting))
+				return -ENODEV;
+
 			ret = vsensor_buffer_pop(vdev, &sample);
 			if (ret != -EAGAIN)
 				break;
 
 			ret = wait_event_interruptible(
 				vdev->read_queue,
+				READ_ONCE(vdev->disconnecting) ||
 				vsensor_buffer_has_data(vdev));
-		if (ret)
-			return ret;
+			if (ret)
+				return ret;
 		}
 	}
 
@@ -68,6 +95,9 @@ static ssize_t vsensor_write(struct file *file, const char __user *buf,
 
 	(void)ppos;
 	if (!vdev)
+		return -ENODEV;
+
+	if (READ_ONCE(vdev->disconnecting))
 		return -ENODEV;
 
 	if (count == 0U || count >= sizeof(command))
@@ -102,6 +132,9 @@ static __poll_t vsensor_poll(struct file *file, poll_table *wait)
 	if (!vdev)
 		return EPOLLERR;
 
+	if (READ_ONCE(vdev->disconnecting))
+		return EPOLLERR | EPOLLHUP;
+
 	poll_wait(file, &vdev->read_queue, wait);
 
 	if (vsensor_buffer_has_data(vdev))
@@ -114,6 +147,10 @@ static int vsensor_open(struct inode *inode, struct file *file)
 {
 	struct vsensor_device *vdev =
 		container_of(inode->i_cdev, struct vsensor_device, cdev);
+	int ret;
+
+	if (!vsensor_device_try_get(vdev))
+		return -ENODEV;
 
 	file->private_data = vdev;
 
@@ -121,13 +158,22 @@ static int vsensor_open(struct inode *inode, struct file *file)
 	vdev->stats.open_count++;
 	mutex_unlock(&vdev->state_lock);
 
-	return nonseekable_open(inode, file);
+	ret = nonseekable_open(inode, file);
+	if (ret) {
+		file->private_data = NULL;
+		vsensor_device_put(vdev);
+	}
+
+	return ret;
 }
 
 static int vsensor_release(struct inode *inode, struct file *file)
 {
+	struct vsensor_device *vdev = file->private_data;
+
 	(void)inode;
-	(void)file;
+	file->private_data = NULL;
+	vsensor_device_put(vdev);
 	return 0;
 }
 
@@ -273,10 +319,11 @@ static int vsensor_probe(struct platform_device *pdev)
 	u32 period = VSENSOR_DEFAULT_PERIOD_MS;
 	int ret;
 
-	vdev = devm_kzalloc(&pdev->dev, sizeof(*vdev), GFP_KERNEL);
+	vdev = kzalloc(sizeof(*vdev), GFP_KERNEL);
 	if (!vdev)
 		return -ENOMEM;
 
+	kref_init(&vdev->refcount);
 	vdev->dev = &pdev->dev;
 	mutex_init(&vdev->state_lock);
 	spin_lock_init(&vdev->buffer.lock);
@@ -293,8 +340,11 @@ static int vsensor_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, vdev);
 
 	ret = vsensor_chrdev_register(vdev);
-	if (ret)
+	if (ret) {
+		platform_set_drvdata(pdev, NULL);
+		vsensor_device_put(vdev);
 		return ret;
+	}
 
 	dev_info(&pdev->dev, "virtual industrial sensor probed\n");
 	return 0;
@@ -308,7 +358,18 @@ static void vsensor_remove(struct platform_device *pdev)
 		return;
 
 	vsensor_telemetry_stop(vdev);
+
+	mutex_lock(&vdev->state_lock);
+	WRITE_ONCE(vdev->disconnecting, true);
+	mutex_unlock(&vdev->state_lock);
+
+	wake_up_interruptible_all(&vdev->read_queue);
+
 	vsensor_chrdev_unregister(vdev);
+
+	platform_set_drvdata(pdev, NULL);
+	vsensor_device_put(vdev);
+
 	dev_info(&pdev->dev, "virtual industrial sensor removed\n");
 }
 

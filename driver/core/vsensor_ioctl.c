@@ -15,6 +15,8 @@ static long vsensor_unlocked_ioctl(struct file *file,
 
 	if (!vdev)
 		return -ENODEV;
+	if (READ_ONCE(vdev->disconnecting))
+		return -ENODEV;
 
 	switch (cmd) {
 	case VISC_IOC_GET_SAMPLE:
