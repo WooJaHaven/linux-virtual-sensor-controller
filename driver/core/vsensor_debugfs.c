@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
+#include <linux/errno.h>
 
 #include "virtual_sensor.h"
 
@@ -13,8 +14,9 @@ static int vsensor_debug_show(struct seq_file *m, void *unused)
 	bool enabled;
 
 	(void)unused;
-	if (!vdev)
+	if (!vdev || READ_ONCE(vdev->disconnecting))
 		return -ENODEV;
+
 
 	mutex_lock(&vdev->state_lock);
 	stats = vdev->stats;
@@ -36,19 +38,45 @@ static int vsensor_debug_show(struct seq_file *m, void *unused)
 
 	return 0;
 }
-
 static int vsensor_debug_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, vsensor_debug_show, inode->i_private);
+	struct vsensor_device *vdev = inode->i_private;
+	int ret;
+
+	if (!vdev || READ_ONCE(vdev->disconnecting) ||
+	    !vsensor_device_try_get(vdev))
+		return -ENODEV;
+
+	ret = single_open(file, vsensor_debug_show, vdev);
+	if (ret)
+		vsensor_device_put(vdev);
+
+	return ret;
 }
+
+
+
+static int vsensor_debug_release(struct inode *inode, struct file *file)
+{
+	struct seq_file *m = file->private_data;
+	struct vsensor_device *vdev = m ? m->private : NULL;
+	int ret;
+
+	ret = single_release(inode, file);
+	vsensor_device_put(vdev);
+	return ret;
+}
+
 
 static const struct file_operations vsensor_debug_fops = {
 	.owner = THIS_MODULE,
 	.open = vsensor_debug_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
-	.release = single_release,
+	.release = vsensor_debug_release,
+
 };
+
 
 int vsensor_debugfs_init(struct vsensor_device *vdev)
 {
