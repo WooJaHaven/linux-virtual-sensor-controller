@@ -31,18 +31,23 @@ static ssize_t vsensor_read(struct file *file, char __user *buf,
 		return -EINVAL;
 
 	if (file->f_flags & O_NONBLOCK) {
-		ret = vsensor_buffer_pop(vdev, &sample);
-		if (ret)
-			return ret;
+	ret = vsensor_buffer_pop(vdev, &sample);
 	} else {
-		ret = wait_event_interruptible(vdev->read_queue,
-					       vsensor_buffer_has_data(vdev));
+		for (;;) {
+			ret = vsensor_buffer_pop(vdev, &sample);
+			if (ret != -EAGAIN)
+				break;
+
+			ret = wait_event_interruptible(
+				vdev->read_queue,
+				vsensor_buffer_has_data(vdev));
 		if (ret)
 			return ret;
-		ret = vsensor_buffer_pop(vdev, &sample);
-		if (ret)
-			return ret;
+		}
 	}
+
+	if (ret)
+		return ret;
 
 	if (copy_to_user(buf, &sample, sizeof(sample)))
 		return -EFAULT;
