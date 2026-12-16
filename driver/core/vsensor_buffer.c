@@ -19,7 +19,7 @@ int vsensor_buffer_push(struct vsensor_device *vdev,
 		vdev->buffer.tail =
 			(vdev->buffer.tail + 1U) % VSENSOR_BUFFER_CAPACITY;
 		vdev->buffer.count--;
-		vdev->stats.dropped_samples++;
+
 		ret = -ENOSPC;
 	}
 

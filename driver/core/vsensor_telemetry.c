@@ -4,7 +4,7 @@
 #include <linux/ktime.h>
 #include <linux/math64.h>
 #include <linux/random.h>
-
+#include <linux/errno.h>
 #include "virtual_sensor.h"
 
 void vsensor_telemetry_work(struct work_struct *work)
@@ -16,6 +16,7 @@ void vsensor_telemetry_work(struct work_struct *work)
 	u32 random_value;
 	bool enabled;
 	u32 period;
+	int ret;
 
 	mutex_lock(&vdev->state_lock);
 	enabled = vdev->enabled;
@@ -46,8 +47,18 @@ void vsensor_telemetry_work(struct work_struct *work)
 
 	mutex_unlock(&vdev->state_lock);
 
-	if (vsensor_buffer_push(vdev, &sample) < 0)
-		dev_warn_ratelimited(vdev->dev, "sample buffer full; oldest sample dropped\n");
+	ret = vsensor_buffer_push(vdev, &sample);
+	if (ret == -ENOSPC) {
+		mutex_lock(&vdev->state_lock);
+		vdev->stats.dropped_samples++;
+		mutex_unlock(&vdev->state_lock);
+
+		dev_warn_ratelimited(vdev->dev,
+				     "sample buffer full; oldest sample dropped\n");
+	} else if (ret) {
+		dev_err_ratelimited(vdev->dev,
+				    "failed to queue sample: %d\n", ret);
+	}
 
 	wake_up_interruptible(&vdev->read_queue);
 
