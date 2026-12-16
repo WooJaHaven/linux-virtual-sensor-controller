@@ -2,9 +2,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-KDIR="${KDIR:-$HOME/embedded-kernel-project/linux}"
+KDIR="${KDIR:-/lib/modules/$(uname -r)/build}"
+
+if [[ ! -d "$KDIR" ]]; then
+    echo "ERROR: kernel build directory not found: $KDIR" >&2
+    echo "Set KDIR=/path/to/linux-6.12 or install matching kernel headers." >&2
+    exit 1
+fi
 
 echo "KDIR=$KDIR"
-make -C "$KDIR" M="$HOME/driver-build" clean
-make -C "$KDIR" M="$HOME/driver-build" modules
-modinfo "$HOME/driver-build/vsensor.ko"
+
+make -C "$KDIR" M="$ROOT/driver" clean
+make -C "$KDIR" M="$ROOT/driver" modules
+
+modinfo "$ROOT/driver/vsensor.ko"

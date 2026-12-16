@@ -2,18 +2,32 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+OUT="$ROOT/build/tests"
+CC="${CC:-gcc}"
+COMMON_FLAGS=(-std=c11 -Wall -Wextra -Wpedantic -O2 "-I$ROOT/driver/include")
 
-make -C userspace/driverctl
-mkdir -p build
+mkdir -p "$OUT"
 
-gcc -std=c11 -Wall -Wextra -Wpedantic -O2 -I./driver/include \
-    userspace/tests/test_basic.c -o build/test_basic
-gcc -std=c11 -Wall -Wextra -Wpedantic -O2 -I./driver/include \
-    userspace/tests/test_ioctl.c -o build/test_ioctl
-gcc -std=c11 -Wall -Wextra -Wpedantic -O2 -I./driver/include \
-    userspace/tests/test_poll.c -o build/test_poll
-gcc -std=c11 -Wall -Wextra -Wpedantic -O2 -I./driver/include \
-    userspace/tests/test_errors.c -o build/test_errors
-gcc -std=c11 -Wall -Wextra -Wpedantic -O2 -pthread \
-    userspace/tests/test_concurrency.c -o build/test_concurrency
+make -C "$ROOT/userspace/driverctl" clean all
+
+"$CC" "${COMMON_FLAGS[@]}" \
+    "$ROOT/userspace/tests/test_basic.c" \
+    -o "$OUT/test_basic"
+
+"$CC" "${COMMON_FLAGS[@]}" \
+    "$ROOT/userspace/tests/test_ioctl.c" \
+    -o "$OUT/test_ioctl"
+
+"$CC" "${COMMON_FLAGS[@]}" \
+    "$ROOT/userspace/tests/test_poll.c" \
+    -o "$OUT/test_poll"
+
+"$CC" "${COMMON_FLAGS[@]}" \
+    "$ROOT/userspace/tests/test_errors.c" \
+    -o "$OUT/test_errors"
+
+"$CC" "${COMMON_FLAGS[@]}" -pthread \
+    "$ROOT/userspace/tests/test_concurrency.c" \
+    -o "$OUT/test_concurrency"
+
+echo "Built userspace tools and tests in $OUT"
