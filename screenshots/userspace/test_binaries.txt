@@ -1,6 +1,0 @@
-total 92K
--rwxrwxrwx 1 venkata_prasanth venkata_prasanth 17K Aug 19 09:02 test_basic
--rwxrwxrwx 1 venkata_prasanth venkata_prasanth 16K Aug 19 09:02 test_concurrency
--rwxrwxrwx 1 venkata_prasanth venkata_prasanth 16K Aug 19 09:02 test_errors
--rwxrwxrwx 1 venkata_prasanth venkata_prasanth 17K Aug 19 09:02 test_ioctl
--rwxrwxrwx 1 venkata_prasanth venkata_prasanth 17K Aug 19 09:02 test_poll

@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: GPL-2.0
-config VIRTUAL_SENSOR
-    tristate "Virtual Industrial Sensor Controller"
-    depends on OF
-    help
-      Virtual industrial sensor platform/character driver used for
-      reproducible Linux driver development and testing.

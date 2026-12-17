@@ -1,922 +1,329 @@
-# Linux Device Driver Development — Virtual Industrial Sensor Controller
+# Linux 虚拟工业传感器控制器
 
-[![Linux Kernel](https://img.shields.io/badge/Linux%20Kernel-6.12.0-black?logo=linux)]
-[![Driver](https://img.shields.io/badge/Driver-v1.0.0-blue)]
-[![Language](https://img.shields.io/badge/Language-C-blue?logo=c)]
-[![Build](https://img.shields.io/badge/Build-Kbuild%20%2B%20Make-informational)]
-[![Userspace](https://img.shields.io/badge/Userspace-POSIX%20C-informational)]
-[![Virtualization](https://img.shields.io/badge/Validation-QEMU-orange?logo=qemu)]
-[![Repository](https://img.shields.io/badge/Repository-Portfolio%20Project-purple)]
+一个面向 Linux 6.12 的虚拟工业传感器控制器驱动项目，已在
+Ubuntu 24.04 x86_64 VMware 虚拟机和 Linux 6.12.0 内核上完成验证。
 
-> **A portfolio-grade Linux kernel driver project for a virtual industrial sensor controller, demonstrating character-device I/O, ioctl ABI design, sysfs/procfs/debugfs interfaces, concurrent buffering, periodic telemetry, Device Tree integration, userspace tooling, automated testing, and QEMU-based validation.**
+该驱动模拟一个工业传感器控制器，负责生成遥测数据、缓存样本、提供用户态控制接口，
+并安全处理并发读取和设备卸载场景。
 
----
+## 工程亮点
 
-## Project at a Glance
+- Linux 6.12 外部内核模块（`vsensor.ko`）
+- Platform 驱动及 probe/remove 生命周期管理
+- 字符设备 `/dev/visc0`
+- 自定义 ioctl ABI，支持采样、配置、统计和复位
+- 支持阻塞读和非阻塞读
+- 支持 `poll()` 就绪通知
+- 提供 sysfs 配置和状态接口
+- 提供 procfs 和可选 debugfs 诊断接口
+- 基于 delayed work 的周期性遥测
+- 有界环形样本缓冲区
+- 设备状态锁和样本缓冲区锁分离
+- 使用引用计数保护已打开文件的设备生命周期
+- 支持平台解绑期间安全唤醒阻塞读者
+- 用户态控制工具 `driverctl`
+- 自动化用户态和驱动集成测试
+- 可复现的 Makefile、构建脚本和 CI 工作流
 
-This project implements a **virtual industrial sensor controller as a Linux kernel driver**.
-
-The driver models a telemetry-producing device that generates sensor samples, maintains device state and statistics, stores samples in a bounded kernel buffer, and exposes controlled interfaces to userspace.
-
-The repository is organized as a complete engineering project rather than a single source file:
-
-- Linux kernel module
-- platform-driver architecture
-- character-device interface
-- ioctl userspace ABI
-- sysfs configuration/status
-- procfs runtime reporting
-- debugfs diagnostics
-- bounded concurrent sample buffering
-- delayed-work telemetry generation
-- Device Tree description and binding
-- userspace control utility
-- userspace test programs
-- QEMU build/run/test tooling
-- architecture and concurrency documentation
-- GitHub repository templates and CI structure
-- Doxygen configuration
-- validation/evidence structure
-
----
-
-## Why This Project Matters
-
-The project is designed to demonstrate the engineering boundary between:
-
-**device behavior → Linux kernel subsystems → synchronization → kernel/userspace ABI → userspace control → virtualized validation**
-
-It focuses on practical systems-level concepts relevant to **Embedded Linux, Linux kernel development, device drivers, firmware and embedded software**.
-
-| Engineering Area | Demonstrated Implementation |
-|---|---|
-| Kernel modules | `vsensor.ko` |
-| Platform driver | `platform_driver` + probe/remove |
-| Character devices | `cdev` and device registration |
-| Userspace ABI | ioctl structures and commands |
-| Synchronization | mutexes, spinlocks and wait queues |
-| Deferred execution | Linux delayed work |
-| Data buffering | bounded circular sample buffer |
-| Device configuration | sysfs + ioctl |
-| Diagnostics | procfs + debugfs |
-| Device Tree | DTS + YAML binding |
-| Virtual validation | QEMU |
-| Userspace tooling | `driverctl` |
-| Testing | five userspace test programs |
-| Repository engineering | CI, issue templates, PR template |
-| Documentation | Markdown + Doxygen configuration |
-
----
-
-# Architecture
-
-```mermaid
-flowchart TB
-    U["Userspace Applications"]
-    CLI["driverctl<br/>Control Utility"]
-    TEST["Userspace Tests"]
-
-    ABI["Character Device<br/>read/write/poll/ioctl"]
-    SYS["sysfs"]
-    PROC["procfs"]
-    DBG["debugfs"]
-
-    CORE["Virtual Sensor Core Driver"]
-    BUF["Concurrent Sample Buffer"]
-    TEL["Telemetry Engine<br/>delayed_work"]
-    PLAT["Platform Driver"]
-
-    DT["Device Tree / Platform Device"]
-    QEMU["QEMU Environment"]
-    K["Linux Kernel 6.12"]
-
-    U --> CLI
-    TEST --> ABI
-    CLI --> ABI
-    CLI --> SYS
-
-    ABI --> CORE
-    SYS --> CORE
-    PROC --> CORE
-    DBG --> CORE
-
-    CORE --> BUF
-    CORE --> TEL
-    PLAT --> CORE
-    DT --> PLAT
-
-    CORE --> K
-    QEMU --> K
-```
-
----
-
-# Telemetry Data Flow
-
-```mermaid
-sequenceDiagram
-    participant W as Delayed Work
-    participant D as Sensor Driver
-    participant B as Sample Buffer
-    participant U as Userspace
-
-    W->>D: Generate sensor sample
-    D->>D: Update state, sequence and statistics
-    D->>B: Push sample
-    B-->>D: Queue result
-    D->>U: Wake waiting readers
-    U->>D: read()/poll()/ioctl()
-    D->>B: Pop sample
-    B-->>D: Sample
-    D-->>U: Copy sample to userspace
-```
-
----
-
-# Core Features
-
-## 1. Character Device
-
-The driver provides standard Linux character-device operations:
+## 架构
 
 ```text
-open
-release
-read
-write
-poll
-unlocked_ioctl
+                 +---------------------------+
+                 |       delayed_work        |
+                 |       生成虚拟遥测数据     |
+                 +-------------+-------------+
+                               |
+                               v
+                    +--------------------+
+                    |    环形样本缓冲区   |
+                    |     容量 64 个样本  |
+                    +----------+---------+
+                               |
+       +-----------------------+------------------------+
+       |                       |                        |
+       v                       v                        v
+  /dev/visc0              sysfs/procfs            debugfs
+  read / poll / ioctl     状态与配置              调试信息
+       |
+       v
+ 用户态 `driverctl` 和集成测试
 ```
 
-This gives userspace a conventional kernel-device interface.
+## 内核接口
 
----
+### 字符设备
 
-## 2. ioctl ABI
+```text
+/dev/visc0
+```
 
-The userspace ABI is defined in:
+支持的文件操作：
+
+```text
+open        打开设备
+release     关闭设备
+read        读取样本
+write       写入文本控制命令
+poll        等待数据就绪
+unlocked_ioctl 执行结构化控制命令
+```
+
+### ioctl ABI
+
+ABI 定义位于：
 
 ```text
 driver/include/virtual_sensor_uapi.h
 ```
 
-The project defines structured control/status operations such as:
+| 命令 | 作用 |
+|---|---|
+| `VISC_IOC_GET_SAMPLE` | 获取最新样本 |
+| `VISC_IOC_GET_STATS` | 获取生成、读取、丢弃和故障统计 |
+| `VISC_IOC_GET_CONFIG` | 获取采样周期和启停状态 |
+| `VISC_IOC_SET_CONFIG` | 设置采样周期并启动或停止遥测 |
+| `VISC_IOC_START` | 启动遥测 |
+| `VISC_IOC_STOP` | 停止遥测 |
+| `VISC_IOC_RESET` | 停止遥测、清空缓冲区并复位统计 |
+
+### 文本控制接口
+
+向 `/dev/visc0` 写入以下字符串可以控制驱动：
 
 ```text
-GET_SAMPLE
-GET_STATS
-GET_CONFIG
-SET_CONFIG
-START
-STOP
-RESET
+start       启动遥测
+stop        停止遥测
+reset       停止遥测并清空状态
 ```
 
-This separates structured device control from simple textual interfaces.
-
----
-
-## 3. Periodic Telemetry
-
-The telemetry subsystem uses Linux delayed work to periodically generate virtual sensor samples.
-
-The driver maintains state including:
-
-- sequence number
-- timestamp
-- temperature
-- vibration
-- status flags
-- generated sample count
-- read count
-- dropped sample count
-- fault event count
-- open count
-
----
-
-## 4. Concurrent Sample Buffer
-
-Sensor samples are stored in a bounded circular buffer.
-
-The implementation uses:
+### sysfs
 
 ```text
-spin_lock_irqsave()
-spin_unlock_irqrestore()
-mutex
-wait queue
+/sys/class/virtual_industrial_sensor/visc0/enabled
+/sys/class/virtual_industrial_sensor/visc0/period_ms
+/sys/class/virtual_industrial_sensor/visc0/sequence
 ```
 
-The buffer protects producer/consumer state while the device-state lock protects broader configuration and runtime state.
-
-This separation is important for demonstrating kernel concurrency design rather than relying on one global lock.
-
----
-
-## 5. sysfs
-
-The driver exposes runtime configuration/status through sysfs attributes including:
+### procfs 和 debugfs
 
 ```text
-enabled
-period_ms
-sequence
+/proc/virtual_sensor
+/sys/kernel/debug/virtual_sensor/status
 ```
 
-These interfaces provide a Linux-native way to inspect and control device state.
+debugfs 是可选功能。如果内核没有启用 debugfs 或 debugfs 初始化失败，
+驱动仍然可以正常 probe 和工作。
 
----
+## 并发与生命周期设计
 
-## 6. procfs
+- `state_lock` 保护配置、最新样本和统计信息；
+- `buffer.lock` 保护环形样本缓冲区；
+- 多个阻塞读者被唤醒后，会重新检查并尝试读取样本，避免其他读者先取走数据时
+  错误返回 `-EAGAIN`；
+- 字符设备、procfs 和 debugfs 打开的文件都会持有设备对象的 `kref` 引用；
+- 设备卸载时先设置 `disconnecting` 标志，唤醒阻塞读者，阻止继续操作，
+  清理导出接口，最后在打开文件全部关闭后释放设备对象。
 
-A procfs status interface provides human-readable runtime information and telemetry statistics.
-
----
-
-## 7. debugfs
-
-The project provides a debugfs interface for development-time diagnostics and driver observability.
-
----
-
-## 8. Device Tree
-
-The repository contains:
+## 仓库结构
 
 ```text
-dts/virtual-sensor.dts
-dts/bindings/prasanth,virtual-sensor.yaml
+driver/
+  include/          用户态 ABI 和驱动内部头文件
+  core/             核心逻辑、缓冲区、ioctl、sysfs、procfs、debugfs、遥测
+
+userspace/
+  driverctl/        用户态控制工具
+  tests/            驱动集成测试和错误路径测试
+
+scripts/            驱动、用户态和静态分析脚本
+tests/scripts/      测试运行脚本
+dts/                Device Tree 片段和绑定描述
+docs/               架构和开发文档
+.github/workflows/  持续集成工作流
 ```
 
-The binding describes the virtual industrial sensor device and its configurable properties.
+## 环境要求
 
----
+已验证的开发环境：
 
-## 9. Virtual/QEMU Device Path
+- Ubuntu 24.04 x86_64 VMware 虚拟机
+- Linux 6.12.0
+- GCC 13
+- GNU make
 
-The project includes a QEMU environment for reproducible virtual validation.
-
-Where a normal x86 QEMU configuration does not expose the intended Device Tree path, the driver architecture includes a controlled virtual platform-device path so that driver lifecycle and userspace interaction can still be exercised.
-
----
-
-# Repository Structure
-
-```text
-.
-├── .github/
-│   ├── ISSUE_TEMPLATE/
-│   │   ├── bug_report.md
-│   │   └── feature_request.md
-│   ├── workflows/
-│   │   └── ci.yml
-│   └── pull_request_template.md
-│
-├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── BUILD.md
-│   ├── CONCURRENCY.md
-│   ├── DEBUGGING.md
-│   ├── DEVICE_TREE.md
-│   ├── DRIVER_MODEL.md
-│   ├── PHASE_1.md
-│   ├── TESTING.md
-│   ├── USERSPACE_ABI.md
-│   └── RELEASE_CHECKLIST.md
-│
-├── driver/
-│   ├── core/
-│   │   ├── vsensor_buffer.c
-│   │   ├── vsensor_buffer.h
-│   │   ├── vsensor_core.c
-│   │   ├── vsensor_debugfs.c
-│   │   ├── vsensor_ioctl.c
-│   │   ├── vsensor_sysfs.c
-│   │   └── vsensor_telemetry.c
-│   ├── include/
-│   │   ├── virtual_sensor.h
-│   │   └── virtual_sensor_uapi.h
-│   ├── irq/
-│   ├── platform/
-│   ├── kconfig
-│   └── Makefile
-│
-├── dts/
-├── qemu/
-├── scripts/
-├── tests/
-├── tools/
-├── userspace/
-├── screenshots/
-├── Doxyfile
-├── Makefile
-└── README.md
-```
-
----
-
-# Build Environment
-
-The current validation environment reports:
-
-```text
-Linux kernel: 6.12.0
-Driver build: Kbuild
-Userspace:    C
-Virtual test: QEMU
-```
-
-The driver artifact has been produced as:
-
-```text
-vsensor.ko
-```
-
-with verified metadata:
-
-```text
-version:  1.0.0
-name:     vsensor
-vermagic: 6.12.0 SMP preempt mod_unload
-```
-
----
-
-# Build the Kernel Module
-
-The project builds the external kernel module against a prepared Linux kernel source tree.
-
-Example:
+常用编译依赖：
 
 ```bash
-KDIR="$HOME/embedded-kernel-project/linux"
-BUILD="$HOME/driver-build"
-
-make -C "$KDIR" M="$BUILD" clean
-make -C "$KDIR" M="$BUILD" modules
+sudo apt-get update
+sudo apt-get install -y \
+  build-essential bc bison flex libssl-dev libelf-dev \
+  libncurses-dev gawk wget xz-utils cpio zstd kmod
 ```
 
-Inspect the resulting module:
+## 构建
+
+### 构建内核模块
+
+当虚拟机启动到 Linux 6.12.0 且已安装对应内核头文件时：
 
 ```bash
-modinfo "$BUILD/vsensor.ko"
+make driver
 ```
 
----
-
-# Build the Userspace Utility
+也可以指定内核源码目录：
 
 ```bash
-make -C userspace/driverctl clean
-make -C userspace/driverctl
+make driver KDIR="$HOME/kernel/linux-6.12"
 ```
 
-Output:
+生成的模块位于：
+
+```text
+driver/vsensor.ko
+```
+
+查看模块元数据：
+
+```bash
+modinfo driver/vsensor.ko
+```
+
+### 构建用户态程序和测试
+
+```bash
+make userspace
+```
+
+生成的文件包括：
 
 ```text
 userspace/driverctl/driverctl
+build/tests/test_basic
+build/tests/test_ioctl
+build/tests/test_poll
+build/tests/test_errors
+build/tests/test_concurrency
 ```
 
-The current project validation produced the userspace executable successfully.
+## 运行与验证
 
----
-
-# Userspace Tests
-
-The repository contains five test programs:
-
-```text
-userspace/tests/test_basic.c
-userspace/tests/test_concurrency.c
-userspace/tests/test_errors.c
-userspace/tests/test_ioctl.c
-userspace/tests/test_poll.c
-```
-
-They are built into:
-
-```text
-build/tests/
-```
-
-The validated build produced:
-
-```text
-test_basic
-test_concurrency
-test_errors
-test_ioctl
-test_poll
-```
-
-Build example:
+加载模块：
 
 ```bash
-mkdir -p build/tests
-
-cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
-    -I./driver/include \
-    userspace/tests/test_basic.c \
-    -o build/tests/test_basic
-
-cc -std=c11 -Wall -Wextra -Wpedantic -O2 -pthread \
-    -I./driver/include \
-    userspace/tests/test_concurrency.c \
-    -o build/tests/test_concurrency
-
-cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
-    -I./driver/include \
-    userspace/tests/test_errors.c \
-    -o build/tests/test_errors
-
-cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
-    -I./driver/include \
-    userspace/tests/test_ioctl.c \
-    -o build/tests/test_ioctl
-
-cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
-    -I./driver/include \
-    userspace/tests/test_poll.c \
-    -o build/tests/test_poll
+sudo insmod driver/vsensor.ko
+sudo chmod 666 /dev/visc0
 ```
 
----
-
-# QEMU Validation
-
-The repository provides:
-
-```text
-qemu/build-kernel.sh
-qemu/build-rootfs.sh
-qemu/run-qemu.sh
-qemu/run-tests.sh
-```
-
-The intended validation sequence is:
+检查内核日志和设备接口：
 
 ```bash
-bash qemu/build-kernel.sh
-bash qemu/build-rootfs.sh
-bash qemu/run-qemu.sh
-bash qemu/run-tests.sh
+sudo dmesg | tail -20
+ls -l /dev/visc0
+ls -l /sys/class/virtual_industrial_sensor/visc0
+cat /proc/virtual_sensor
 ```
 
-The project has already produced the required QEMU artifacts during development, including:
-
-```text
-build/kernel/bzImage
-build/rootfs.cpio.gz
-build/dtb/virtual-sensor.dtb
-```
-
-The final release should retain the strongest terminal/QEMU evidence in:
-
-```text
-screenshots/
-```
-
----
-
-# Testing Strategy
-
-## Userspace Test Layer
-
-```text
-test_basic
-test_concurrency
-test_errors
-test_ioctl
-test_poll
-```
-
-## Integration Layer
-
-```text
-tests/integration/
-tests/scripts/run_userspace_tests.sh
-```
-
-## Driver Validation
-
-The project validation process covers:
-
-- kernel-module compilation
-- module metadata inspection
-- userspace utility compilation
-- userspace test compilation
-- QEMU image preparation
-- QEMU execution
-- driver/userspace integration
-- source-tree audit
-- repository hygiene
-
----
-
-# Concurrency Design
-
-Different categories of shared state use different synchronization mechanisms.
-
-### Device State
-
-The driver uses a mutex for broader device-state/configuration protection:
-
-```c
-struct mutex state_lock;
-```
-
-### Sample Buffer
-
-The bounded buffer uses spinlock-based protection:
-
-```c
-spin_lock_irqsave()
-spin_unlock_irqrestore()
-```
-
-### Blocking Reads
-
-A wait queue allows readers to sleep until data becomes available instead of busy-waiting.
-
-### Periodic Work
-
-Telemetry generation uses:
-
-```c
-struct delayed_work
-```
-
-rather than creating an unnecessary dedicated kernel thread.
-
----
-
-# Userspace / Kernel Observability
-
-| Interface | Primary Purpose |
-|---|---|
-| Character device | Primary device interaction |
-| `read()` | Retrieve queued samples |
-| `write()` | Textual control path |
-| `poll()` | Event-driven waiting |
-| `ioctl()` | Structured configuration/control |
-| `sysfs` | Device configuration/status |
-| `procfs` | Human-readable runtime status |
-| `debugfs` | Development diagnostics |
-
-The project therefore demonstrates multiple Linux interfaces instead of forcing every operation through a single ABI.
-
----
-
-# Error Handling
-
-The implementation includes explicit handling for conditions such as:
-
-- invalid userspace arguments
-- invalid configuration values
-- failed userspace copies
-- empty buffers
-- full buffers
-- registration failures
-- device/class creation failures
-- sysfs initialization failures
-- debugfs initialization failures
-- platform-device registration failures
-
-Representative kernel error codes include:
-
-```text
--EINVAL
--EFAULT
--ENODEV
--EAGAIN
--ENOSPC
--ENOMEM
--ENOTTY
-```
-
----
-
-# Static / Repository Quality
-
-The repository contains:
-
-```text
-scripts/build_driver.sh
-scripts/build_userspace.sh
-scripts/static_analysis.sh
-tools/check_kernel_style.sh
-tools/collect_evidence.sh
-```
-
-The repository audit performed during development covered:
-
-```text
-Source-tree inventory
-Empty-file detection
-Placeholder/TODO scan
-Suspicious stub detection
-Debug-print scan
-Secret/credential scan
-Git whitespace validation
-Generated-artifact filtering
-```
-
-Development backup material was removed before release preparation.
-
-Generated build outputs are excluded through `.gitignore`.
-
----
-
-# Documentation
-
-The documentation is organized by engineering topic:
-
-```text
-docs/ARCHITECTURE.md
-docs/BUILD.md
-docs/CONCURRENCY.md
-docs/DEBUGGING.md
-docs/DEVICE_TREE.md
-docs/DRIVER_MODEL.md
-docs/PHASE_1.md
-docs/TESTING.md
-docs/USERSPACE_ABI.md
-```
-
-Doxygen is configured through:
-
-```text
-Doxyfile
-```
-
-Generate API documentation with:
+运行完整测试套件：
 
 ```bash
-doxygen Doxyfile
+bash tests/scripts/run_userspace_tests.sh
 ```
 
-Generated documentation should remain a build artifact unless the repository explicitly chooses to publish it.
+卸载模块：
 
----
-
-# Evidence & Screenshots
-
-Validation evidence belongs in:
-
-```text
-screenshots/
+```bash
+sudo rmmod vsensor
 ```
 
-Recommended final evidence set:
+## 用户态控制工具
 
-| Evidence | Suggested File |
-|---|---|
-| Driver build | `01-driver-build.png` |
-| Module metadata | `02-modinfo.png` |
-| Userspace build | `03-userspace-build.png` |
-| Test build/results | `04-tests.png` |
-| QEMU boot | `05-qemu-boot.png` |
-| Driver probe | `06-driver-probe.png` |
-| Device node | `07-device-node.png` |
-| ioctl | `08-ioctl.png` |
-| sysfs | `09-sysfs.png` |
-| procfs/debugfs | `10-observability.png` |
-| Final validation | `11-final-validation.png` |
+基本用法：
 
-A short terminal transcript can accompany screenshots where it gives stronger reproducibility than an image alone.
-
-When the final screenshots are captured, they can be referenced here with normal GitHub-relative image links.
-
----
-
-# CI / GitHub Engineering
-
-The repository is prepared for a professional GitHub workflow:
-
-```text
-.github/
-├── ISSUE_TEMPLATE/
-│   ├── bug_report.md
-│   └── feature_request.md
-├── workflows/
-│   └── ci.yml
-└── pull_request_template.md
+```bash
+./userspace/driverctl/driverctl status
+./userspace/driverctl/driverctl start
+sleep 1
+./userspace/driverctl/driverctl status
+./userspace/driverctl/driverctl stream 3
+./userspace/driverctl/driverctl stop
+./userspace/driverctl/driverctl reset
+./userspace/driverctl/driverctl period 100
 ```
 
-Repository governance files include:
+## 测试覆盖
 
-```text
-CONTRIBUTING.md
-CODE_OF_CONDUCT.md
-SECURITY.md
-CHANGELOG.md
-LICENSE
+测试套件包含：
+
+- `test_basic`：阻塞读、样本范围和故障状态校验
+- `test_ioctl`：ioctl ABI 配置和统计信息查询
+- `test_poll`：无数据时的超时行为和启动遥测后的 `POLLIN` 就绪通知
+- `test_errors`：非法周期、空缓冲区非阻塞读、短读取缓冲区、未知 ioctl、
+  非法文本命令和合法文本命令
+- `test_concurrency`：8 个并发阻塞读者，并检查 `sequence` 是否重复
+- `test_sysfs.sh`：检查 sysfs 接口是否存在以及属性是否可读
+
+可以单独运行测试并设置超时：
+
+```bash
+timeout 10s ./build/tests/test_concurrency
+timeout 10s ./build/tests/test_errors
 ```
 
-The CI workflow is intended to verify userspace builds and repository validation automatically.
+## 验证范围
 
----
+当前已经完成本地验证的内容包括：
 
-# Engineering Highlights
+- Ubuntu 24.04 x86_64 VMware 虚拟机
+- Linux 6.12.0
+- 内核模块编译，`vermagic` 与运行内核一致
+- 模块加载、卸载和平台设备 fallback probe
+- 字符设备 read、write、poll 和 ioctl 路径
+- sysfs、procfs 和 debugfs 接口
+- 8 个并发读者测试
+- 打开文件后平台解绑测试，未出现内核 warning
 
-This project demonstrates hands-on work with:
+`dts/` 目录下提供了预期 Device Tree 绑定描述，但 Device Tree 运行时路径
+尚未在 ARM 硬件上完成验证。
 
-- Linux kernel modules
-- platform drivers
-- character devices
-- Kbuild
-- Device Tree
-- ioctl ABI design
-- sysfs
-- procfs
-- debugfs
-- wait queues
-- mutexes
-- spinlocks
-- delayed work
-- bounded circular buffers
-- kernel/userspace data exchange
-- QEMU
-- embedded Linux validation
-- defensive error handling
-- userspace testing
-- repository CI
-- engineering documentation
+## 已知限制
 
----
+- 传感器数据由 `get_random_bytes()` 生成，属于虚拟数据；
+- 当前没有连接真实传感器、硬件中断控制器或 DMA 引擎；
+- x86 VMware 环境使用驱动内置的 fallback platform device；
+- Device Tree 路径尚未在 i.MX6ULL 上完成运行时验证；
+- i.MX6ULL BSP 内核移植是后续计划中的兼容目标；
+- sysfs 写入权限取决于当前运行用户，写入 sysfs 属性的测试需要相应权限；
+- 本项目主要用于展示 Linux 驱动开发能力，不是生产级传感器采集驱动。
 
-# Limitations
+## 后续计划
 
-This is a **virtual sensor controller**, not a physical industrial sensor driver.
+- 将驱动移植到 i.MX6ULL Pro 的 BSP 内核
+- 添加真实 Device Tree 节点并在板子上完成 probe 验证
+- 交叉编译并部署 `vsensor.ko` 和 `driverctl`
+- 在有硬件条件时增加真实 I2C 传感器后端
+- 增加自动化生命周期和解绑压力测试
+- 为纯逻辑辅助函数增加 KUnit 测试
 
-Therefore:
+## 项目来源与当前优化
 
-- sensor values are simulated
-- no physical SPI/I2C sensor is required
-- QEMU provides the virtual validation environment
-- hardware-specific acquisition would require a real sensor backend
-- physical interrupt/DMA behavior would be added when integrating actual hardware
+本项目基于一个已有的 Linux 虚拟传感器控制器原型进行优化，原始基线的
+作者信息保留在源码和项目元数据中。
 
-These limitations are deliberate. The project concentrates on Linux driver architecture, synchronization, ABI design, observability and reproducible validation.
+当前仓库完成的优化包括：
 
----
+- 将 debugfs 改为可选功能，避免 debugfs 不可用时 probe 失败
+- 修复丢弃样本统计的锁不一致问题
+- 修复多个阻塞读者竞争同一个样本的问题
+- 增加基于引用计数的打开文件生命周期保护
+- 为 procfs 和 debugfs 打开文件增加引用保护
+- 平台解绑时安全唤醒并拒绝阻塞读者
+- 将占位测试替换为真实的驱动测试
+- 修复驱动和用户态构建、测试脚本
+- 增加静态分析脚本和 CI 工作流
+- 重写项目文档，使文档内容与实际实现一致
 
-# Future Extensions
+## 许可证
 
-Potential next-stage engineering extensions include:
-
-- real I2C/SPI sensor backend
-- hardware IRQ-driven acquisition
-- DMA-based data path
-- kernel tracepoints
-- ftrace/perf instrumentation
-- fault-injection testing
-- KUnit tests
-- broader kernel-version CI
-- automated QEMU boot tests
-- performance and latency benchmarks
-- industrial protocol integration
-
----
-
-# Project Status
-
-## Current Milestone: Release Preparation
-
-### Completed
-
-- [x] Linux kernel driver implementation
-- [x] Driver module build
-- [x] `vsensor.ko` metadata verification
-- [x] Userspace utility build
-- [x] Five userspace test builds
-- [x] QEMU kernel/rootfs/DTB artifacts generated
-- [x] Source-tree audit
-- [x] Development backup removed
-- [x] Generated build artifacts excluded from Git
-- [x] Placeholder scan
-- [x] Secret/credential scan
-- [x] Repository whitespace validation
-- [x] Professional GitHub structure
-- [x] Doxygen configuration
-- [x] Professional README
-
-### Final Release Tasks
-
-- [ ] Final QEMU execution capture
-- [ ] Capture final terminal evidence
-- [ ] Populate `screenshots/`
-- [ ] Review README rendering after assets are added
-- [ ] Final Git staging audit
-- [ ] Create first release commit
-- [ ] Push repository to GitHub
-- [ ] Verify GitHub-rendered README
-- [ ] Verify CI result
-
-This distinction is intentional: **development validation is complete enough to package the project, while the final public-release evidence still needs to be captured.**
-
----
-
-# Author
-
-## Venkata Prasanth
-
-**Embedded Systems • Linux Device Drivers • Embedded Software • Systems Programming**
-
-**B.Tech — Electronics and Communication Engineering (ECE)**
-**Lendi Institute of Engineering and Technology**
-**Vizianagaram, Andhra Pradesh, India**
-**Expected graduation: 2027**
-
-### Portfolio Focus
-
-```text
-Embedded Linux
-Linux Kernel
-Device Drivers
-Firmware Development
-RTOS
-Systems Programming
-Embedded C
-```
-
-### Contact
-
-- **GitHub:** `github.com/prasanth-vedula`
-- **Email:** `prasanthvedula2006@gmail.com`
-
----
-
-# License
-
-See the repository's:
-
-```text
-LICENSE
-```
-
-The repository should use the license declared by the actual `LICENSE` file; this README intentionally does not invent a license designation if the file has not yet been populated.
-
----
-
-# Final Engineering Perspective
-
-This project is intended to demonstrate the complete engineering lifecycle:
-
-```text
-Design
-   ↓
-Implement
-   ↓
-Build
-   ↓
-Test
-   ↓
-Validate
-   ↓
-Document
-   ↓
-Collect Evidence
-   ↓
-Package
-   ↓
-Review
-   ↓
-Release
-```
-
-The objective is not simply to demonstrate that a kernel module can compile.
-
-The objective is to demonstrate that an embedded-systems engineer can take a systems problem, design a kernel/userspace boundary, implement synchronization and device behavior, build and validate it in a virtual environment, document the architecture, and package the result as a professional engineering repository.
-
-
-## Validation Evidence
-
-This repository includes reproducible engineering evidence from the build, driver, userspace, QEMU, ABI, and final release-validation stages.
-
-### Build Environment
-
-![Build Environment](screenshots/build/build_environment.png)
-
-### Driver Source Inventory
-
-![Source Inventory](screenshots/driver/source_inventory.png)
-
-### Driver ABI Implementation
-
-![Driver ABI Implementation](screenshots/driver/abi_implementation.png)
-
-### Userspace Test Build
-
-![Userspace Test Build](screenshots/userspace/test_binaries.png)
-
-### QEMU Validation
-
-![QEMU Validation](screenshots/qemu/qemu_validation.png)
-
-### Final Release Validation
-
-![Final Release Validation](screenshots/final/final_validation.png)
-
-> PNG files are presentation snapshots generated directly from the projects actual validation records. The corresponding TXT/MD files remain the raw evidence records.
+`driver/` 下的内核驱动源码使用 GPL-2.0 许可证；
+用户态工具和测试使用 MIT 许可证。
+具体请参考仓库根目录的 `LICENSE` 文件和源码中的 SPDX 标识。
