@@ -1,7 +1,11 @@
 # Linux 虚拟工业传感器控制器
 
-一个面向 Linux 6.12 的虚拟工业传感器控制器驱动项目，已在
-Ubuntu 24.04 x86_64 VMware 虚拟机和 Linux 6.12.0 内核上完成编译、加载和自动化测试验证。
+一个面向 Linux 6.12 和 Linux 4.9.88 的虚拟工业传感器控制器驱动项目。
+
+项目已在以下两个环境完成编译、加载和自动化测试验证：
+
+- Ubuntu 24.04 x86_64 VMware 虚拟机 + Linux 6.12.0
+- 100ask i.MX6ULL Pro 开发板 + Linux 4.9.88
 
 该驱动模拟一个工业传感器控制器，负责生成遥测数据、缓存样本、提供用户态控制接口，
 并安全处理并发读取、平台解绑和设备卸载场景。
@@ -9,6 +13,7 @@ Ubuntu 24.04 x86_64 VMware 虚拟机和 Linux 6.12.0 内核上完成编译、加
 ## 工程亮点
 
 - Linux 6.12 外部内核模块（`vsensor.ko`）
+- Linux 4.9.88 BSP 兼容路径
 - Platform 驱动及 probe/remove 生命周期管理
 - 字符设备 `/dev/visc0`
 - 自定义 ioctl ABI，支持采样、配置、统计和复位
@@ -23,8 +28,9 @@ Ubuntu 24.04 x86_64 VMware 虚拟机和 Linux 6.12.0 内核上完成编译、加
 - 支持平台解绑期间安全唤醒阻塞读者
 - 运行中修改采样周期可立即生效
 - 用户态控制工具 `driverctl`
-- 自动化用户态测试、并发测试和生命周期测试
+- 自动化功能测试、并发测试和生命周期测试
 - udev 权限规则，加载模块后自动获得 `/dev/visc0` 访问权限
+- i.MX6ULL Device Tree 节点和 ARM 交叉编译脚本
 - 可复现的 Makefile、构建脚本、静态分析脚本和 CI 工作流
 
 ## 架构
@@ -106,12 +112,6 @@ reset       停止遥测并清空状态
 /sys/class/virtual_industrial_sensor/visc0/sequence
 ```
 
-其中：
-
-- `enabled` 用于启动或停止遥测；
-- `period_ms` 用于读取或设置采样周期；
-- `sequence` 显示当前遥测序列号。
-
 ### procfs 和 debugfs
 
 ```text
@@ -133,6 +133,18 @@ debugfs 是可选功能。如果内核没有启用 debugfs 或 debugfs 初始化
 - 正在解绑的设备会拒绝新的 open、ioctl 和 sysfs 写入；
 - 设备对象只在平台引用和所有打开文件引用全部释放后才会被 `kfree()`。
 
+## Linux 4.9 兼容层
+
+为了在 i.MX6ULL Pro 的 Linux 4.9.88 BSP 内核上运行，驱动通过
+`LINUX_VERSION_CODE` 条件编译兼容新旧内核 API：
+
+- `class_create()` 参数差异；
+- `proc_ops` 和旧版 `file_operations`；
+- `PDE_DATA()` / `pde_data()`；
+- `platform_driver.remove` 返回类型；
+- `__poll_t` / `unsigned int` 以及 `EPOLL` / `POLL` 宏；
+- `sysfs_emit()` / `scnprintf()`。
+
 ## 仓库结构
 
 ```text
@@ -147,8 +159,10 @@ userspace/
 scripts/            驱动、用户态、udev 安装和静态分析脚本
 tests/scripts/      测试运行脚本和生命周期测试脚本
 udev/               开发环境使用的 udev 设备权限规则
-dts/                Device Tree 片段和绑定描述
-docs/               架构和开发文档
+dts/
+  imx6ull/          i.MX6ULL 板级 Device Tree 节点片段
+docs/
+  BOARD_PORT_IMX6ULL.md  i.MX6ULL 板级移植和验证记录
 .github/workflows/  持续集成工作流
 ```
 
@@ -156,12 +170,12 @@ docs/               架构和开发文档
 
 已验证的开发环境：
 
-- Ubuntu 24.04 x86_64 VMware 虚拟机
-- Linux 6.12.0
-- GCC 13
-- GNU make
+| 环境 | 内核 | 工具链 |
+|---|---|---|
+| Ubuntu 24.04 x86_64 VMware | Linux 6.12.0 | GCC 13 |
+| 100ask i.MX6ULL Pro | Linux 4.9.88 ARMv7 | GCC Linaro 6.2.1 |
 
-编译依赖：
+x86 虚拟机编译依赖：
 
 ```bash
 sudo apt-get update
@@ -176,11 +190,12 @@ sudo apt-get install -y \
 sudo apt-get install -y sparse cppcheck
 ```
 
+i.MX6ULL 交叉编译默认使用 100ask SDK 中的工具链，脚本支持通过环境变量覆盖
+`KDIR` 和 `CROSS_COMPILE`。
+
 ## 构建
 
-### 构建内核模块
-
-当虚拟机启动到 Linux 6.12.0 且存在对应内核构建目录时：
+### 构建 Linux 6.12 虚拟机版本
 
 ```bash
 make driver
@@ -192,147 +207,146 @@ make driver
 make driver KDIR="$HOME/kernel/linux-6.12"
 ```
 
-生成的模块位于：
-
-```text
-driver/vsensor.ko
-```
-
-查看模块元数据：
-
-```bash
-modinfo driver/vsensor.ko
-```
-
-### 构建用户态程序和测试
+构建用户态程序和测试：
 
 ```bash
 make userspace
 ```
 
-生成的文件包括：
+### 交叉编译 i.MX6ULL 版本
+
+在旧 100ask 虚拟机中执行：
+
+```bash
+cd /home/book/projects/linux_visc
+./scripts/build_arm_imx6ull.sh
+```
+
+脚本会生成：
 
 ```text
-userspace/driverctl/driverctl
-build/tests/test_basic
-build/tests/test_ioctl
-build/tests/test_poll
-build/tests/test_errors
-build/tests/test_concurrency
+driver/vsensor.ko
+build/arm/driverctl
+build/arm/test_basic
+build/arm/test_ioctl
+build/arm/test_poll
+build/arm/test_errors
+build/arm/test_concurrency
 ```
 
 ### 静态分析
-
-运行静态分析脚本：
 
 ```bash
 make static
 ```
 
-或者直接执行：
+或：
 
 ```bash
 ./scripts/static_analysis.sh
 ```
 
-脚本会执行：
-
-- 内核模块 `sparse` 检查；如果未安装 `sparse`，退回 `make W=1` 编译警告检查；
-- 用户态源码 `cppcheck` 检查。
-
-还可以运行内核脚本进行代码风格检查：
+内核风格检查：
 
 ```bash
 ~/kernel/linux-6.12/scripts/checkpatch.pl --no-tree -f \
     driver/core/*.c driver/include/*.h
 ```
 
+多内核兼容分支会产生预期内的 `LINUX_VERSION_CODE` 警告，但没有 error。
+
 ## 运行与验证
 
-### 安装 udev 权限规则
+### Linux 6.12 VMware 环境
 
-开发环境中可以安装仓库提供的 udev 规则，让 `/dev/visc0` 自动获得普通用户访问权限：
+安装 udev 权限规则：
 
 ```bash
 bash scripts/install_udev_rule.sh
 ```
 
-重新加载模块并检查权限：
+加载模块：
 
 ```bash
-sudo rmmod vsensor 2>/dev/null || true
+sudo modprobe -r vsensor 2>/dev/null || true
 sudo insmod driver/vsensor.ko
 sleep 0.5
+
 ls -l /dev/visc0
-```
-
-正常权限应为：
-
-```text
-crw-rw-rw-
-```
-
-如果只是临时调试，也可以不使用 udev 规则，直接执行：
-
-```bash
-sudo chmod 666 /dev/visc0
-```
-
-> 当前 udev 规则使用 `MODE="0666"`，是为了方便虚拟机和开发环境演示。
-> 生产环境应使用独立用户组和最小权限。
-
-### 加载模块和检查接口
-
-```bash
-sudo insmod driver/vsensor.ko
-```
-
-检查内核日志和设备接口：
-
-```bash
-sudo dmesg | tail -20
-ls -l /dev/visc0
-ls -l /sys/class/virtual_industrial_sensor/visc0
 cat /proc/virtual_sensor
+sudo cat /sys/kernel/debug/virtual_sensor/status
 ```
 
-### 运行完整功能测试
+运行完整测试：
 
 ```bash
 bash tests/scripts/run_userspace_tests.sh
 ```
 
-运行 `test_sysfs.sh` 时，如果当前用户没有 sysfs 写权限，脚本会通过 `sudo` 重新执行。
-
-### 运行自动化生命周期测试
-
-```bash
-bash tests/scripts/run_lifecycle_test.sh
-```
-
-或者：
+运行生命周期测试：
 
 ```bash
 make lifecycle
 ```
 
-生命周期测试会自动验证：
-
-- 阻塞读者在平台解绑时被安全唤醒；
-- 已打开的 procfs 和 debugfs 文件在解绑后安全返回错误；
-- 解绑过程中 dmesg 中没有 Oops、UAF 或 refcount 警告；
-- 重新绑定后 `/dev/visc0` 和驱动状态恢复；
-- 测试结束后自动卸载模块。
-
-### 卸载模块
+卸载模块：
 
 ```bash
 sudo rmmod vsensor
 ```
 
-## 用户态控制工具
+### i.MX6ULL Pro 环境
 
-基本用法：
+板级 DTS 节点位于：
+
+```text
+dts/imx6ull/100ask_imx6ull-virtual-sensor.dtsi
+```
+
+编译 DTB 后，通过 ADB 部署：
+
+```bash
+adb push driver/vsensor.ko /root/
+adb push build/arm/driverctl /root/
+adb push build/arm/test_basic /root/
+adb push build/arm/test_ioctl /root/
+adb push build/arm/test_poll /root/
+adb push build/arm/test_errors /root/
+adb push build/arm/test_concurrency /root/
+
+adb shell "chmod +x /root/driverctl /root/test_*"
+```
+
+更新 DTB：
+
+```bash
+adb shell "cp /boot/100ask_imx6ull-14x14.dtb /boot/100ask_imx6ull-14x14.dtb.bak"
+
+adb push arch/arm/boot/dts/100ask_imx6ull-14x14.dtb \
+    /boot/100ask_imx6ull-14x14.dtb
+
+adb shell sync
+adb reboot
+adb wait-for-device
+```
+
+加载模块并验证：
+
+```bash
+adb shell "insmod /root/vsensor.ko"
+adb shell "dmesg | tail -20"
+adb shell "ls -l /dev/visc0"
+adb shell "cat /proc/virtual_sensor"
+adb shell "cat /sys/kernel/debug/virtual_sensor/status"
+```
+
+更详细的板级说明见：
+
+```text
+docs/BOARD_PORT_IMX6ULL.md
+```
+
+## 用户态控制工具
 
 ```bash
 ./userspace/driverctl/driverctl status
@@ -347,68 +361,33 @@ sleep 1
 
 ## 测试覆盖
 
-测试套件包含：
-
 - `test_basic`：阻塞读、样本范围和故障状态校验
-- `test_ioctl`：验证 `GET_CONFIG`、`SET_CONFIG`、`GET_SAMPLE`、`GET_STATS`、
-  `START`、`STOP`、`RESET` 的状态转换和复位语义
-- `test_poll`：无数据时的超时行为，以及启动遥测后的 `POLLIN` 就绪通知
-- `test_errors`：非法周期、空缓冲区非阻塞读、短读取缓冲区、未知 ioctl、
-  非法文本命令和合法文本命令
-- `test_concurrency`：8 个并发阻塞读者，并检查 `sequence` 是否重复
-- `test_sysfs.sh`：验证 sysfs 属性存在、写入和读回，以及遥测运行时
-  `sequence` 会增长
-- `run_lifecycle_test.sh`：验证阻塞读者、procfs/debugfs 打开文件、平台解绑、
-  重新绑定和 dmesg 异常检查
+- `test_ioctl`：ioctl 状态转换、周期修改和 reset 语义
+- `test_poll`：超时行为和 `POLLIN` 就绪通知
+- `test_errors`：非法周期、空读、短读取缓冲区、未知 ioctl 和文本命令
+- `test_concurrency`：8 个并发阻塞读者和 sequence 去重
+- `test_sysfs.sh`：sysfs 读、写和 sequence 增长
+- `run_lifecycle_test.sh`：阻塞读者、procfs/debugfs 打开文件、平台解绑/重新绑定
 
-可以单独运行测试并设置超时：
-
-```bash
-timeout 10s ./build/tests/test_concurrency
-timeout 10s ./build/tests/test_errors
-timeout 10s ./build/tests/test_ioctl
-```
-
-## 验证范围
-
-当前已经完成本地验证的内容包括：
-
-- Ubuntu 24.04 x86_64 VMware 虚拟机
-- Linux 6.12.0
-- 内核模块编译，`vermagic` 与运行内核一致
-- 模块加载、卸载和平台设备 fallback probe
-- 字符设备 read、write、poll 和 ioctl 路径
-- sysfs 读写和 sequence 增长验证
-- procfs 和 debugfs 接口
-- 8 个并发读者测试及 sequence 去重
-- 运行中修改采样周期和幂等启动
-- 打开文件后平台解绑/重新绑定测试，未出现内核 warning
-- 内核 `checkpatch.pl` 风格检查
-- udev 自动设备权限规则
-- 自动化生命周期测试脚本
-
-`dts/` 目录下提供了预期 Device Tree 绑定描述，但 Device Tree 运行时路径
-尚未在 ARM 硬件上完成验证。
+Linux 6.12 x86 虚拟机和 i.MX6ULL Linux 4.9.88 板子上均已完成上述功能测试
+和生命周期验证。
 
 ## 已知限制
 
 - 传感器数据由 `get_random_bytes()` 生成，属于虚拟数据；
-- 当前没有连接真实传感器、硬件中断控制器或 DMA 引擎；
-- x86 VMware 环境使用驱动内置的 fallback platform device；
-- Device Tree 路径尚未在 i.MX6ULL 上完成运行时验证；
-- i.MX6ULL BSP 内核移植是后续计划中的兼容目标；
-- sysfs 写入测试需要 root/sudo 权限；
+- 没有连接真实传感器、硬件中断控制器或 DMA 引擎；
+- i.MX6ULL 板载 I2C 设备 `wm8960`、`sii902x`、`gt9xx` 不是传感器；
+- i.MX6ULL 移植目标为厂商 BSP Linux 4.9.88，不是主线内核；
+- 板端默认 `/dev/visc0` 为 root 权限，ADB 验证使用 root shell；
 - udev 规则使用 `MODE="0666"`，仅适用于开发与演示环境；
-- 本项目主要用于展示 Linux 驱动开发能力，不是生产级传感器采集驱动。
+- 本项目用于展示 Linux 驱动开发能力，不是生产级传感器采集驱动。
 
 ## 后续计划
 
-- 将驱动移植到 i.MX6ULL Pro 的 BSP 内核
-- 添加真实 Device Tree 节点并在板子上完成 probe 验证
-- 交叉编译并部署 `vsensor.ko` 和 `driverctl`
-- 在有硬件条件时增加真实 I2C 传感器后端
+- 外接真实 I2C/SPI 传感器并增加硬件数据源后端
 - 为纯逻辑辅助函数增加 KUnit 测试
-- 增加自动化压力测试和故障注入测试
+- 增加故障注入和长时间压力测试
+- 评估主线 Linux 内核下的 i.MX6ULL 板级支持
 
 ## 项目来源与当前优化
 
@@ -417,21 +396,17 @@ timeout 10s ./build/tests/test_ioctl
 
 当前仓库完成的优化包括：
 
-- 将 debugfs 改为可选功能，避免 debugfs 不可用时 probe 失败
-- 修复丢弃样本统计的锁不一致问题
-- 修复多个阻塞读者竞争同一个样本的问题
-- 增加基于引用计数的打开文件生命周期保护
-- 为 procfs 和 debugfs 打开文件增加引用保护
-- 修复遥测启动与设备卸载之间的竞态
-- 平台解绑时安全唤醒并拒绝阻塞读者
-- 运行中修改采样周期立即生效，并使 `START` 具备幂等性
-- 将占位测试替换为真实的驱动测试
-- 增加 ioctl 状态转换、sysfs 读写和生命周期自动化测试
-- 修复驱动和用户态构建、测试脚本
-- 增加 udev 设备权限规则和安装脚本
-- 增加静态分析脚本和 CI 工作流
-- 通过内核 checkpatch 风格检查
-- 重写项目文档，使文档内容与实际实现一致
+- 将 debugfs 改为可选功能
+- 修复统计锁不一致和阻塞读竞态
+- 增加引用计数、解绑唤醒和安全卸载处理
+- 修复遥测启动和平台解绑之间的竞态
+- 实现运行中修改周期和幂等启动
+- 将占位测试替换为真实测试
+- 增加 ioctl、sysfs、并发和生命周期自动化测试
+- 增加 udev 权限规则和 ARM 交叉编译脚本
+- 增加 Linux 4.9.88 兼容层和 i.MX6ULL DTS 节点
+- 完成 i.MX6ULL Pro 真实板级编译、ADB 部署和功能验证
+- 增加静态分析脚本、CI 工作流和完整中文文档
 
 ## 许可证
 
