@@ -75,10 +75,14 @@ void vsensor_telemetry_start(struct vsensor_device *vdev)
 		return;
 
 	mutex_lock(&vdev->state_lock);
-	vdev->enabled = true;
-	mutex_unlock(&vdev->state_lock);
+	if (READ_ONCE(vdev->disconnecting)) {
+		mutex_unlock(&vdev->state_lock);
+		return;
+	}
 
+	vdev->enabled = true;
 	schedule_delayed_work(&vdev->telemetry_work, 0);
+	mutex_unlock(&vdev->state_lock);
 }
 
 void vsensor_telemetry_stop(struct vsensor_device *vdev)

@@ -12,7 +12,7 @@ ccflags-y += -I$(src)/include -I$(src)/core
 
 else
 
-KDIR ?= $(HOME)/embedded-kernel-project/linux
+KDIR ?= /lib/modules/$(shell uname -r)/build
 PWD  := $(CURDIR)
 
 .PHONY: all clean module

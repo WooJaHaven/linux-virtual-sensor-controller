@@ -34,6 +34,8 @@ static ssize_t enabled_store(struct device *dev,
 	(void)attr;
 	if (!vdev)
 		return -ENODEV;
+	if (READ_ONCE(vdev->disconnecting))
+		return -ENODEV;
 
 	ret = kstrtobool(buf, &value);
 	if (ret)
@@ -74,6 +76,8 @@ static ssize_t period_ms_store(struct device *dev,
 
 	(void)attr;
 	if (!vdev)
+		return -ENODEV;
+	if (READ_ONCE(vdev->disconnecting))
 		return -ENODEV;
 
 	ret = kstrtouint(buf, 10, &period);

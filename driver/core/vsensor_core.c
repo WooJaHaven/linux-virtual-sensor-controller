@@ -149,8 +149,10 @@ static int vsensor_open(struct inode *inode, struct file *file)
 		container_of(inode->i_cdev, struct vsensor_device, cdev);
 	int ret;
 
-	if (!vsensor_device_try_get(vdev))
+	if (READ_ONCE(vdev->disconnecting) ||
+		!vsensor_device_try_get(vdev))
 		return -ENODEV;
+
 
 	file->private_data = vdev;
 
@@ -381,12 +383,12 @@ static void vsensor_remove(struct platform_device *pdev)
 	if (!vdev)
 		return;
 
-	vsensor_telemetry_stop(vdev);
 
 	mutex_lock(&vdev->state_lock);
 	WRITE_ONCE(vdev->disconnecting, true);
 	mutex_unlock(&vdev->state_lock);
 
+	vsensor_telemetry_stop(vdev);
 	wake_up_interruptible_all(&vdev->read_queue);
 
 	vsensor_chrdev_unregister(vdev);
