@@ -3,8 +3,14 @@
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/sysfs.h>
+#include <linux/version.h>
 
 #include "virtual_sensor.h"
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+#define sysfs_emit(buf, fmt, ...) \
+	scnprintf((buf), PAGE_SIZE, fmt, ##__VA_ARGS__)
+#endif
 
 static ssize_t enabled_show(struct device *dev,
 			    struct device_attribute *attr, char *buf)
@@ -89,7 +95,6 @@ static ssize_t period_ms_store(struct device *dev,
 		return -EINVAL;
 
 	vsensor_telemetry_set_period(vdev, period);
-
 
 	return count;
 }

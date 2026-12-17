@@ -7,11 +7,23 @@
 #include <linux/platform_device.h>
 #include <linux/poll.h>
 #include <linux/proc_fs.h>
+#include <linux/property.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/version.h>
 
 #include "virtual_sensor.h"
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
+#define VSENSOR_POLL_T __poll_t
+#define VSENSOR_POLL_READY (EPOLLIN | EPOLLRDNORM)
+#define VSENSOR_POLL_ERROR (EPOLLERR | EPOLLHUP)
+#else
+#define VSENSOR_POLL_T unsigned int
+#define VSENSOR_POLL_READY (POLLIN | POLLRDNORM)
+#define VSENSOR_POLL_ERROR (POLLERR | POLLHUP)
+#endif
 
 #define VSENSOR_DRIVER_VERSION "1.0.0"
 
@@ -125,20 +137,20 @@ static ssize_t vsensor_write(struct file *file, const char __user *buf,
 	return -EINVAL;
 }
 
-static __poll_t vsensor_poll(struct file *file, poll_table *wait)
+static VSENSOR_POLL_T vsensor_poll(struct file *file, poll_table *wait)
 {
 	struct vsensor_device *vdev = file->private_data;
 
 	if (!vdev)
-		return EPOLLERR;
+		return VSENSOR_POLL_ERROR;
 
 	if (READ_ONCE(vdev->disconnecting))
-		return EPOLLERR | EPOLLHUP;
+		return VSENSOR_POLL_ERROR;
 
 	poll_wait(file, &vdev->read_queue, wait);
 
 	if (vsensor_buffer_has_data(vdev))
-		return EPOLLIN | EPOLLRDNORM;
+		return VSENSOR_POLL_READY;
 
 	return 0;
 }
@@ -150,9 +162,8 @@ static int vsensor_open(struct inode *inode, struct file *file)
 	int ret;
 
 	if (READ_ONCE(vdev->disconnecting) ||
-		!vsensor_device_try_get(vdev))
+	    !vsensor_device_try_get(vdev))
 		return -ENODEV;
-
 
 	file->private_data = vdev;
 
@@ -179,7 +190,6 @@ static int vsensor_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-
 static const struct file_operations vsensor_fops = {
 	.owner = THIS_MODULE,
 	.open = vsensor_open,
@@ -203,7 +213,6 @@ static int vsensor_proc_show(struct seq_file *m, void *unused)
 	if (!vdev || READ_ONCE(vdev->disconnecting))
 		return -ENODEV;
 
-
 	mutex_lock(&vdev->state_lock);
 	stats = vdev->stats;
 	latest = vdev->latest;
@@ -226,9 +235,14 @@ static int vsensor_proc_show(struct seq_file *m, void *unused)
 	seq_printf(m, "fault_events=%llu\n", stats.fault_events);
 	return 0;
 }
+
 static int vsensor_proc_open(struct inode *inode, struct file *file)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 17, 0)
 	struct vsensor_device *vdev = pde_data(inode);
+#else
+	struct vsensor_device *vdev = PDE_DATA(inode);
+#endif
 	int ret;
 
 	if (!vdev || READ_ONCE(vdev->disconnecting) ||
@@ -253,14 +267,22 @@ static int vsensor_proc_release(struct inode *inode, struct file *file)
 	return ret;
 }
 
-
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
 static const struct proc_ops vsensor_proc_ops = {
 	.proc_open = vsensor_proc_open,
 	.proc_read = seq_read,
 	.proc_lseek = seq_lseek,
 	.proc_release = vsensor_proc_release,
-
 };
+#else
+static const struct file_operations vsensor_proc_fops = {
+	.owner = THIS_MODULE,
+	.open = vsensor_proc_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = vsensor_proc_release,
+};
+#endif
 
 static int vsensor_chrdev_register(struct vsensor_device *vdev)
 {
@@ -278,8 +300,9 @@ static int vsensor_chrdev_register(struct vsensor_device *vdev)
 		goto err_unregister;
 
 	vdev->class = vsensor_class;
-	vdev->char_dev = device_create(vsensor_class, vdev->dev, vdev->devt,
-				       vdev, VIRTUAL_SENSOR_DEVICE);
+	vdev->char_dev = device_create(vsensor_class, vdev->dev,
+				       vdev->devt, vdev,
+				       VIRTUAL_SENSOR_DEVICE);
 	if (IS_ERR(vdev->char_dev)) {
 		ret = PTR_ERR(vdev->char_dev);
 		vdev->char_dev = NULL;
@@ -294,8 +317,14 @@ static int vsensor_chrdev_register(struct vsensor_device *vdev)
 	if (ret)
 		goto err_sysfs;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
 	vdev->proc_entry = proc_create_data("virtual_sensor", 0444, NULL,
 					    &vsensor_proc_ops, vdev);
+#else
+	vdev->proc_entry = proc_create_data("virtual_sensor", 0444, NULL,
+					    &vsensor_proc_fops, vdev);
+#endif
+
 	if (!vdev->proc_entry) {
 		ret = -ENOMEM;
 		goto err_debugfs;
@@ -376,13 +405,12 @@ static int vsensor_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static void vsensor_remove(struct platform_device *pdev)
+static int vsensor_teardown(struct platform_device *pdev)
 {
 	struct vsensor_device *vdev = platform_get_drvdata(pdev);
 
 	if (!vdev)
-		return;
-
+		return 0;
 
 	mutex_lock(&vdev->state_lock);
 	WRITE_ONCE(vdev->disconnecting, true);
@@ -397,7 +425,20 @@ static void vsensor_remove(struct platform_device *pdev)
 	vsensor_device_put(vdev);
 
 	dev_info(&pdev->dev, "virtual industrial sensor removed\n");
+	return 0;
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+static void vsensor_remove(struct platform_device *pdev)
+{
+	vsensor_teardown(pdev);
+}
+#else
+static int vsensor_remove(struct platform_device *pdev)
+{
+	return vsensor_teardown(pdev);
+}
+#endif
 
 static const struct of_device_id vsensor_of_match[] = {
 	{ .compatible = "portfolio,virtual-industrial-sensor" },
@@ -418,7 +459,12 @@ static int __init vsensor_init(void)
 {
 	int ret;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
 	vsensor_class = class_create(VIRTUAL_SENSOR_NAME);
+#else
+	vsensor_class = class_create(THIS_MODULE, VIRTUAL_SENSOR_NAME);
+#endif
+
 	if (IS_ERR(vsensor_class))
 		return PTR_ERR(vsensor_class);
 
@@ -430,9 +476,8 @@ static int __init vsensor_init(void)
 	}
 
 	/*
-	 * QEMU x86 normally boots without a populated Device Tree.
-	 * Create a fallback platform device so the driver probe path
-	 * can be exercised in the virtual test environment.
+	 * On x86 virtual machines without a populated Device Tree, create a
+	 * fallback platform device so the probe path can be exercised.
 	 */
 	if (!of_have_populated_dt()) {
 		vsensor_fallback_pdev =

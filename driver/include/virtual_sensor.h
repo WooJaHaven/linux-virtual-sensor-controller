@@ -11,10 +11,12 @@
 #include <linux/workqueue.h>
 #include <linux/compiler.h>
 #include <linux/kref.h>
+#include <linux/version.h>
 
 #include "virtual_sensor_uapi.h"
 
-long vsensor_ioctl_dispatch(struct file *file, unsigned int cmd, unsigned long arg);
+long vsensor_ioctl_dispatch(struct file *file, unsigned int cmd,
+			    unsigned long arg);
 
 #define VSENSOR_BUFFER_CAPACITY 64U
 #define VSENSOR_DEFAULT_PERIOD_MS 250U
@@ -57,7 +59,6 @@ struct vsensor_device {
 bool vsensor_device_try_get(struct vsensor_device *vdev);
 void vsensor_device_put(struct vsensor_device *vdev);
 
-
 int vsensor_buffer_push(struct vsensor_device *vdev,
 			const struct virtual_sensor_sample *sample);
 int vsensor_buffer_pop(struct vsensor_device *vdev,
@@ -77,7 +78,6 @@ void vsensor_debugfs_cleanup(struct vsensor_device *vdev);
 void vsensor_telemetry_work(struct work_struct *work);
 void vsensor_telemetry_start(struct vsensor_device *vdev);
 void vsensor_telemetry_set_period(struct vsensor_device *vdev, u32 period_ms);
-
 void vsensor_telemetry_stop(struct vsensor_device *vdev);
 void vsensor_telemetry_reset(struct vsensor_device *vdev);
 
