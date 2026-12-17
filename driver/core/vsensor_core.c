@@ -211,7 +211,7 @@ static int vsensor_proc_show(struct seq_file *m, void *unused)
 	period = vdev->period_ms;
 	mutex_unlock(&vdev->state_lock);
 
-	seq_printf(m, "driver=virtual-industrial-sensor\n");
+	seq_puts(m, "driver=virtual-industrial-sensor\n");
 	seq_printf(m, "version=%s\n", VSENSOR_DRIVER_VERSION);
 	seq_printf(m, "enabled=%u\n", enabled ? 1U : 0U);
 	seq_printf(m, "period_ms=%u\n", period);
@@ -416,60 +416,60 @@ static struct platform_driver vsensor_driver = {
 
 static int __init vsensor_init(void)
 {
-        int ret;
+	int ret;
 
-        vsensor_class = class_create(VIRTUAL_SENSOR_NAME);
-        if (IS_ERR(vsensor_class))
-                return PTR_ERR(vsensor_class);
+	vsensor_class = class_create(VIRTUAL_SENSOR_NAME);
+	if (IS_ERR(vsensor_class))
+		return PTR_ERR(vsensor_class);
 
-        ret = platform_driver_register(&vsensor_driver);
-        if (ret) {
-                class_destroy(vsensor_class);
-                vsensor_class = NULL;
-                return ret;
-        }
+	ret = platform_driver_register(&vsensor_driver);
+	if (ret) {
+		class_destroy(vsensor_class);
+		vsensor_class = NULL;
+		return ret;
+	}
 
-        /*
-         * QEMU x86 normally boots without a populated Device Tree.
-         * Create a fallback platform device so the driver probe path
-         * can be exercised in the virtual test environment.
-         */
-        if (!of_have_populated_dt()) {
-                vsensor_fallback_pdev =
-                        platform_device_register_simple(
-                                VIRTUAL_SENSOR_NAME,
-                                PLATFORM_DEVID_NONE,
-                                NULL,
-                                0);
+	/*
+	 * QEMU x86 normally boots without a populated Device Tree.
+	 * Create a fallback platform device so the driver probe path
+	 * can be exercised in the virtual test environment.
+	 */
+	if (!of_have_populated_dt()) {
+		vsensor_fallback_pdev =
+			platform_device_register_simple(
+				VIRTUAL_SENSOR_NAME,
+				PLATFORM_DEVID_NONE,
+				NULL,
+				0);
 
-                if (IS_ERR(vsensor_fallback_pdev)) {
-                        ret = PTR_ERR(vsensor_fallback_pdev);
-                        vsensor_fallback_pdev = NULL;
+		if (IS_ERR(vsensor_fallback_pdev)) {
+			ret = PTR_ERR(vsensor_fallback_pdev);
+			vsensor_fallback_pdev = NULL;
 
-                        platform_driver_unregister(&vsensor_driver);
-                        class_destroy(vsensor_class);
-                        vsensor_class = NULL;
+			platform_driver_unregister(&vsensor_driver);
+			class_destroy(vsensor_class);
+			vsensor_class = NULL;
 
-                        return ret;
-                }
-        }
+			return ret;
+		}
+	}
 
-        return 0;
+	return 0;
 }
 
 static void __exit vsensor_exit(void)
 {
-        if (vsensor_fallback_pdev) {
-                platform_device_unregister(vsensor_fallback_pdev);
-                vsensor_fallback_pdev = NULL;
-        }
+	if (vsensor_fallback_pdev) {
+		platform_device_unregister(vsensor_fallback_pdev);
+		vsensor_fallback_pdev = NULL;
+	}
 
-        platform_driver_unregister(&vsensor_driver);
+	platform_driver_unregister(&vsensor_driver);
 
-        if (vsensor_class) {
-                class_destroy(vsensor_class);
-                vsensor_class = NULL;
-        }
+	if (vsensor_class) {
+		class_destroy(vsensor_class);
+		vsensor_class = NULL;
+	}
 }
 
 module_init(vsensor_init);
