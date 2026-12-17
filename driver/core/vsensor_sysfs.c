@@ -88,9 +88,8 @@ static ssize_t period_ms_store(struct device *dev,
 	    period > VSENSOR_MAX_PERIOD_MS)
 		return -EINVAL;
 
-	mutex_lock(&vdev->state_lock);
-	vdev->period_ms = period;
-	mutex_unlock(&vdev->state_lock);
+	vsensor_telemetry_set_period(vdev, period);
+
 
 	return count;
 }

@@ -75,7 +75,7 @@ void vsensor_telemetry_start(struct vsensor_device *vdev)
 		return;
 
 	mutex_lock(&vdev->state_lock);
-	if (READ_ONCE(vdev->disconnecting)) {
+	if (READ_ONCE(vdev->disconnecting) || vdev->enabled) {
 		mutex_unlock(&vdev->state_lock);
 		return;
 	}
@@ -84,6 +84,22 @@ void vsensor_telemetry_start(struct vsensor_device *vdev)
 	schedule_delayed_work(&vdev->telemetry_work, 0);
 	mutex_unlock(&vdev->state_lock);
 }
+
+void vsensor_telemetry_set_period(struct vsensor_device *vdev, u32 period_ms)
+{
+	if (!vdev)
+		return;
+
+	mutex_lock(&vdev->state_lock);
+	if (!READ_ONCE(vdev->disconnecting)) {
+		vdev->period_ms = period_ms;
+		if (vdev->enabled)
+			mod_delayed_work(system_wq, &vdev->telemetry_work,
+					 msecs_to_jiffies(period_ms));
+	}
+	mutex_unlock(&vdev->state_lock);
+}
+
 
 void vsensor_telemetry_stop(struct vsensor_device *vdev)
 {

@@ -76,6 +76,8 @@ void vsensor_debugfs_cleanup(struct vsensor_device *vdev);
 
 void vsensor_telemetry_work(struct work_struct *work);
 void vsensor_telemetry_start(struct vsensor_device *vdev);
+void vsensor_telemetry_set_period(struct vsensor_device *vdev, u32 period_ms);
+
 void vsensor_telemetry_stop(struct vsensor_device *vdev);
 void vsensor_telemetry_reset(struct vsensor_device *vdev);
 

@@ -50,9 +50,9 @@ static long vsensor_unlocked_ioctl(struct file *file,
 		if (config.period_ms < VSENSOR_MIN_PERIOD_MS ||
 		    config.period_ms > VSENSOR_MAX_PERIOD_MS)
 			return -EINVAL;
-		mutex_lock(&vdev->state_lock);
-		vdev->period_ms = config.period_ms;
-		mutex_unlock(&vdev->state_lock);
+
+		vsensor_telemetry_set_period(vdev, config.period_ms);
+
 		if (config.enabled)
 			vsensor_telemetry_start(vdev);
 		else
