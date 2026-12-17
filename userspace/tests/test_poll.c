@@ -14,7 +14,7 @@ int main(void)
 	struct virtual_sensor_config config = {0};
 	struct virtual_sensor_sample sample;
 	struct pollfd pfd = { .fd = -1, .events = POLLIN };
-	ssize_t bytes;
+
 	int control_fd;
 	int poll_fd;
 	int failures = 0;
@@ -78,6 +78,8 @@ int main(void)
 				pfd.revents);
 			failures++;
 		} else {
+			ssize_t bytes;
+
 			bytes = read(poll_fd, &sample, sizeof(sample));
 			if (bytes != (ssize_t)sizeof(sample)) {
 				fprintf(stderr,

@@ -7,9 +7,11 @@ KDIR="${KDIR:-/lib/modules/$(uname -r)/build}"
 echo "===== Kernel static analysis ====="
 
 if command -v sparse >/dev/null 2>&1; then
+    make -C "$KDIR" M="$ROOT/driver" clean
     make -C "$KDIR" M="$ROOT/driver" C=1 CF="-D__CHECK_ENDIAN__" modules
 else
     echo "sparse not installed; running compiler warnings check"
+    make -C "$KDIR" M="$ROOT/driver" clean
     make -C "$KDIR" M="$ROOT/driver" W=1 modules
 fi
 

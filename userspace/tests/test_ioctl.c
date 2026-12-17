@@ -44,7 +44,7 @@ int main(void)
 	struct virtual_sensor_stats stats = {0};
 	struct virtual_sensor_sample sample = {0};
 	unsigned long long previous_sequence = 0;
-	unsigned int expected_fault;
+
 	int fd;
 	int failures = 0;
 
@@ -101,6 +101,9 @@ int main(void)
 		perror("GET_SAMPLE");
 		failures++;
 	} else {
+		unsigned int expected_fault;
+
+
 		CHECK(sample.sequence > 0, "GET_SAMPLE sequence is zero");
 		CHECK(sample.timestamp_ns > 0, "GET_SAMPLE timestamp is zero");
 		CHECK(sample.temperature_mC >= 42000 &&
